@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +80,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.littlechef.timer.data.update.GitHubUpdateChecker
+import com.littlechef.timer.data.update.UpdateCheckResult
+import com.littlechef.timer.data.update.UpdateInfo
+import com.littlechef.timer.ui.components.UpdateAvailableDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val lightChefColors = lightColorScheme(
     primary = Color(0xFF7B61D9),
@@ -236,6 +242,22 @@ private fun RecipeListScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var choosingTheme by remember { mutableStateOf(false) }
     var choosingLanguage by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        val result = GitHubUpdateChecker.checkForUpdate(
+            context = context,
+            owner = "AnaCataVC",
+            repo = "little-chef-timer",
+            force = false,
+        )
+        if (result is UpdateCheckResult.Available &&
+            !GitHubUpdateChecker.isVersionDismissed(context, result.info.latestVersion)
+        ) {
+            availableUpdate = result.info
+        }
+    }
 
     val soundPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -292,6 +314,28 @@ private fun RecipeListScreen(
                         DropdownMenuItem(text = { Text(stringResource(R.string.menu_import)) }, onClick = {
                             menuOpen = false
                             importer.launch(arrayOf("application/json", "text/plain"))
+                        })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.update_check_button)) }, onClick = {
+                            menuOpen = false
+                            scope.launch {
+                                when (
+                                    val result = GitHubUpdateChecker.checkForUpdate(
+                                        context = context,
+                                        owner = "AnaCataVC",
+                                        repo = "little-chef-timer",
+                                        force = true,
+                                    )
+                                ) {
+                                    is UpdateCheckResult.Available -> availableUpdate = result.info
+                                    is UpdateCheckResult.UpToDate -> {
+                                        Toast.makeText(context, R.string.update_up_to_date, Toast.LENGTH_SHORT).show()
+                                    }
+                                    is UpdateCheckResult.Error -> {
+                                        Toast.makeText(context, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
+                                    }
+                                    is UpdateCheckResult.SkippedCooldown -> Unit
+                                }
+                            }
                         })
                     }
                 },
@@ -380,6 +424,17 @@ private fun RecipeListScreen(
             selected = store.language,
             onSelect = { choosingLanguage = false; onLanguageChange(it) },
             onDismiss = { choosingLanguage = false },
+        )
+    }
+
+    availableUpdate?.let { info ->
+        UpdateAvailableDialog(
+            info = info,
+            onDismissLater = {
+                GitHubUpdateChecker.dismissVersion(context, info.latestVersion)
+                availableUpdate = null
+            },
+            onDownloaded = { availableUpdate = null },
         )
     }
 }
